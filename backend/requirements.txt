@@ -6,13 +6,9 @@ pytest==9.2.0
 httpx==0.28.1
 email-validator==2.2.0
 
-<<<<<<< Updated upstream
 langgraph==1.2.24
-=======
-langgraph==0.4.8
 
 cryptography>=44,<47
 redis>=5,<7
 stripe>=12,<15
 alembic>=1.14,<2
->>>>>>> Stashed changes
