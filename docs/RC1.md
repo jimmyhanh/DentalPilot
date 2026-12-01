@@ -1,0 +1,5 @@
+# RC1 synthetic-only stabilization
+Local pytest: 13 passed, 1 failed (missing langgraph), 1 skipped (no PostgreSQL URL).
+Stripe SDK absent locally; only unconfigured webhook guard tested. Webhook requires test key and signing secret; subscription state retrieved from Stripe. Multiple subscriptions require manual reconciliation. Entitlement enforcement opt-in via ENFORCE_ENTITLEMENTS=true and applies only to portfolio creation. Account recovery requires existing password and unused recovery code; MFA remains enabled; no forgotten-password reset. No production deployment.
+Migration 0010 adds billing tables; prior baseline still dynamic and startup DDL remains. PostgreSQL test requires dedicated migrated database and non-superuser URL RC_POSTGRES_URL. Test is a limited policy smoke check, not comprehensive isolation.
+Staging workflow is ephemeral GitHub runner smoke deployment, not persistent hosting. Browser smoke, security scans, Stripe, PostgreSQL, restore and frontend build not run locally.

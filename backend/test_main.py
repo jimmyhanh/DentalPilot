@@ -1,6 +1,7 @@
 import os
 os.environ["DATABASE_URL"]="sqlite:///./test-dental-v2.db"
 os.environ["COOKIE_SECURE"]="false"
+os.environ["MFA_ENCRYPTION_KEY"]="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 from fastapi.testclient import TestClient
 from main import app, Base, engine
 H={"origin":"http://localhost:3000","x-dental-request":"1"}

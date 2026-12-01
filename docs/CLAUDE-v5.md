@@ -1,0 +1,2 @@
+# DentalPilot workspace design assignment
+Review frontend/app/workspace.js and backend/workspace.py. Improve the adult Universal odontogram into two anatomical arches, provide accessible surface controls and six-site measurement entry with unknown distinct from zero. Preserve API schema and permissions. Make synthetic radiograph controls keyboard accessible, label illustration clearly, and test mobile layouts. Do not introduce patient uploads or AI diagnosis. Return actual patches and test evidence; record contributor provenance.

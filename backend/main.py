@@ -5,6 +5,9 @@ from time import monotonic
 attempts={}
 lock=Lock()
 def throttle(key):
+    if os.getenv("RATE_LIMIT_URL"):
+        from cloud_security import distributed_limit
+        return distributed_limit(key)
     with lock:
         t=monotonic()
         for k in list(attempts):
@@ -69,13 +72,13 @@ async def lifespan(app):
     Base.metadata.create_all(engine)
     if engine.dialect.name=="postgresql":
         with engine.begin() as c:
-            for table in ("patient_v2","audit_v2","profiles_v4","appointments_v4"):
+            for table in ("patient_v2","audit_v2","profiles_v4","appointments_v4","workspace_v5","workspace_versions_v6","vision_runs_v6","mind_runs_v7","catalog_v8","plans_v8"):
                 c.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
                 c.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
                 c.execute(text(f"DROP POLICY IF EXISTS tenant_policy ON {table}"))
                 c.execute(text(f"CREATE POLICY tenant_policy ON {table} USING (tenant_id = current_setting('app.tenant', true)) WITH CHECK (tenant_id = current_setting('app.tenant', true))"))
     yield
-app=FastAPI(title="DentalAI synthetic-data prototype",lifespan=lifespan)
+app=FastAPI(title="DentalPilot synthetic-data prototype",lifespan=lifespan)
 def db():
     with Session(engine,expire_on_commit=False) as s: yield s
 def current(request:Request,s:Session=Depends(db)):
@@ -92,17 +95,22 @@ def owner(u:User=Depends(current)):
     return u
 @app.middleware("http")
 async def guard(request,call_next):
-    if request.method not in ("GET","HEAD","OPTIONS"):
+    if request.method not in ("GET","HEAD","OPTIONS") and request.url.path != "/cloud/webhook":
         if request.headers.get("origin")!=os.environ.get("APP_ORIGIN","http://localhost:3000") or request.headers.get("x-dental-request")!="1":
             return Response(status_code=403)
     response=await call_next(request)
     response.headers["Cache-Control"]="no-store"
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Frame-Options"]="DENY"
+    response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
     return response
 class Credentials(BaseModel):
     email: EmailStr
     password: str=Field(min_length=12,max_length=128)
+class LoginInput(Credentials):
+    otp: str|None=Field(default=None,pattern=r"^[0-9]{6}$")
+    recovery_code: str|None=Field(default=None,max_length=64)
 class Registration(Credentials):
     clinic: str=Field(min_length=1,max_length=120)
 class Staff(Credentials):
@@ -136,11 +144,16 @@ def register(b:Registration,response:Response,request:Request,s:Session=Depends(
     try: s.flush(); return session(s,u,response)
     except IntegrityError: s.rollback(); raise HTTPException(409,"Registration unavailable")
 @app.post("/login")
-def login(b:Credentials,response:Response,request:Request,s:Session=Depends(db)):
+def login(b:LoginInput,response:Response,request:Request,s:Session=Depends(db)):
     throttle(("login",b.email.lower()))
     throttle(("ip",request.client.host if request.client else "unknown"))
     u=s.scalar(select(User).where(User.email==b.email.lower()))
-    if not u or not hmac.compare_digest(u.password,password_hash(b.password,u.password.split(":")[0])): raise HTTPException(401,"Invalid credentials")
+    stored=u.password if u else "00000000000000000000000000000000:"+("0"*128)
+    valid=hmac.compare_digest(stored,password_hash(b.password,stored.split(":")[0]))
+    if not u or not valid: raise HTTPException(401,"Invalid credentials")
+    from mfa import MFA, verify
+    m=s.scalar(select(MFA).where(MFA.user_id==u.id).with_for_update())
+    if m and m.enabled and not (verify(m,b.otp) or (b.recovery_code and __import__("cloud_security").consume_recovery(s,u.id,b.recovery_code))): raise HTTPException(401,"Invalid credentials or code")
     return session(s,u,response)
 @app.post("/logout")
 def logout(request:Request,response:Response,s:Session=Depends(db)):
@@ -183,7 +196,8 @@ def update(id:str,b:PatientInput,u:User=Depends(current),s:Session=Depends(db)):
 @app.post("/patients/{id}/archive")
 @app.post("/patients/{id}/restore")
 def archive(id:str,request:Request,u:User=Depends(owner),s:Session=Depends(db)):
-    p=patient(s,u,id); p.archived=request.url.path.endswith("/archive")
+    patient(s,u,id)
+    p=s.scalar(select(Patient).where(Patient.id==id,Patient.tenant_id==u.tenant_id).with_for_update().execution_options(populate_existing=True)); p.archived=request.url.path.endswith("/archive")
     audit(s,u,"patient.archive" if p.archived else "patient.restore",id); s.commit(); return {"ok":True}
 @app.get("/audit")
 def logs(u:User=Depends(owner),s:Session=Depends(db)):
@@ -193,3 +207,25 @@ from office import router as office_router
 app.include_router(office_router)
 from ai_routes import router as research_router
 app.include_router(research_router)
+
+from workspace import router as workspace_router
+app.include_router(workspace_router)
+
+from vision import router as vision_router
+app.include_router(vision_router)
+
+from mind import router as mind_router
+app.include_router(mind_router)
+
+from treatment import router as treatment_router
+from mfa import router as mfa_router
+app.include_router(treatment_router)
+app.include_router(mfa_router)
+
+from cloud import router as cloud_router
+from cloud_security import router as security_router
+app.include_router(cloud_router)
+app.include_router(security_router)
+
+from release import router as release_router
+app.include_router(release_router)

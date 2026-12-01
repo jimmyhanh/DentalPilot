@@ -1,0 +1,15 @@
+services:
+  api:
+    environment:
+      APP_ORIGIN: https://${DENTAL_DOMAIN:?set domain}
+      COOKIE_SECURE: "true"
+  proxy:
+    image: caddy:2
+    environment:
+      DENTAL_DOMAIN: ${DENTAL_DOMAIN:?set domain}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+volumes:
+  caddydata:
