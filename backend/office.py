@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, AwareDatetime
 from sqlalchemy import String, ForeignKey, JSON, select, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, Session
-from main import Base, User, db, current, owner, patient, audit, uid, Login, engine, text
+from main import Base, User, db, current, owner, patient, audit, uid, Login, REVOKED_CREDENTIAL
 router=APIRouter()
 class Profile(Base):
     __tablename__="profiles_v4"
@@ -89,11 +89,19 @@ def save_booking(b:Booking,id:str|None=None,u=Depends(current),s=Depends(db)):
     for k,v in b.model_dump().items(): setattr(a,k,v.astimezone(timezone.utc) if k in ("starts","ends") else v)
     audit(s,u,"appointment.update" if id else "appointment.create",a.id); s.commit(); return booking_out(a)
 @router.post("/staff/{id}/revoke")
-def revoke(id:str,u=Depends(owner),s=Depends(db)):
-    v=s.scalar(select(User).where(User.id==id,User.tenant_id==u.tenant_id,User.role!="owner"))
-    if not v: raise HTTPException(404)
-    import secrets
-    from main import password_hash
-    v.password=password_hash(secrets.token_urlsafe(48))
-    for l in s.scalars(select(Login).where(Login.user_id==id)): s.delete(l)
-    audit(s,u,"staff.revoke",id); s.commit(); return {"ok":True}
+def revoke(id: str, u=Depends(owner), s=Depends(db)):
+    staff = s.scalar(
+        select(User)
+        .where(User.id == id, User.tenant_id == u.tenant_id, User.role != "owner")
+        .with_for_update()
+    )
+    if not staff:
+        raise HTTPException(404)
+    if staff.password == REVOKED_CREDENTIAL:
+        return {"ok": True}
+    staff.password = REVOKED_CREDENTIAL
+    for login in s.scalars(select(Login).where(Login.user_id == id)):
+        s.delete(login)
+    audit(s, u, "staff.revoke", id)
+    s.commit()
+    return {"ok": True}

@@ -14,8 +14,21 @@ def test_office():
         assert b.put("/appointments/"+res.json()["id"],json=booking).status_code==404
         assert a.post("/appointments",json={**booking,"ends":booking["starts"]}).status_code==422
         staff=a.post("/staff",json={"email":"office-staff@example.com","password":"test-password-123","role":"receptionist"}).json()["id"]
+        assert a.get("/staff").json() == [{
+            "id": staff, "email": "office-staff@example.com",
+            "role": "receptionist", "revoked": False,
+        }]
+        assert b.get("/staff").json() == []
+        assert b.post(f"/staff/{staff}/revoke").status_code == 404
         with TestClient(app,headers=H) as c:
             assert c.post("/login",json={"email":"office-staff@example.com","password":"test-password-123"}).status_code==200
             assert c.get(f"/patients/{id}/clinical").status_code==403
+            assert c.get("/staff").status_code == 403
             assert a.post(f"/staff/{staff}/revoke").status_code==200
             assert c.get("/me").status_code==401
+            assert c.post("/login", json={
+                "email": "office-staff@example.com", "password": "test-password-123",
+            }).status_code == 401
+        assert a.get("/staff").json()[0]["revoked"] is True
+        assert a.post(f"/staff/{staff}/revoke").status_code == 200
+        assert [entry["action"] for entry in a.get("/audit").json()].count("staff.revoke") == 1
