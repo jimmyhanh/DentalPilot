@@ -60,8 +60,8 @@ def safety(s):
 def build_graph():
     from langgraph.graph import StateGraph, START, END
     g=StateGraph(State)
-    g.add_node("reason",reason); g.add_node("qa",qa); g.add_node("safety",safety)
-    g.add_edge(START,"reason"); g.add_edge("reason","qa"); g.add_edge("qa","safety"); g.add_edge("safety",END)
+    g.add_node("reason",reason); g.add_node("critique",qa); g.add_node("safety",safety)
+    g.add_edge(START,"reason"); g.add_edge("reason","critique"); g.add_edge("critique","safety"); g.add_edge("safety",END)
     return g.compile()
 
 async def run_case(case_id):
