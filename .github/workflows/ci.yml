@@ -3,6 +3,21 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tracked files for merge-conflict markers
+        run: |
+          status=0
+          git grep -nIE '^(<{7}|[|]{7}|>{7})([[:space:]]|$)|^={7}[[:space:]]*$' -- . || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "::error::Resolve the merge-conflict markers shown above."
+            exit 1
+          fi
+          if [ "$status" -ne 1 ]; then
+            exit "$status"
+          fi
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -19,6 +34,37 @@ jobs:
         env:
           DATABASE_URL: sqlite:///migration-ci.db
           MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  postgres:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: dental
+          POSTGRES_PASSWORD: ci-postgres-password
+          APP_DB_PASSWORD: ci-app-password
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d dental"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Provision the test database role
+        run: docker exec -i "${{ job.services.postgres.id }}" sh < ../db-init.sh
+      - name: Verify PostgreSQL tenant isolation and concurrent writes
+        run: python -m pytest -q test_postgres_rc.py
+        env:
+          RC_POSTGRES_URL: postgresql+psycopg://dental_app:ci-app-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/dental
   frontend:
     runs-on: ubuntu-latest
     defaults:
