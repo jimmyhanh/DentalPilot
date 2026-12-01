@@ -61,6 +61,10 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Provision the test database role
         run: docker exec -i "${{ job.services.postgres.id }}" sh < ../db-init.sh
+      - name: Apply PostgreSQL migrations
+        run: python -m alembic upgrade head
+        env:
+          DATABASE_URL: postgresql+psycopg://dental_app:ci-app-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/dental
       - name: Verify PostgreSQL tenant isolation and concurrent writes
         run: python -m pytest -q test_postgres_rc.py
         env:
