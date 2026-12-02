@@ -1,0 +1,14 @@
+services:
+  valkey:
+    image: valkey/valkey:8
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+  api:
+    environment:
+      RATE_LIMIT_URL: redis://valkey:6379/0
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?generate Fernet key}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_PRICE_PROFESSIONAL: ${STRIPE_PRICE_PROFESSIONAL:-}
+      STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-}
+    depends_on:
+      valkey:
+        condition: service_started

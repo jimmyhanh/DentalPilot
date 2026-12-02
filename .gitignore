@@ -3,3 +3,11 @@ node_modules/
 .next/
 __pycache__/
 .pytest_cache/
+
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+*.pem
+*.key

@@ -1,0 +1,24 @@
+name: Staging smoke
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "DB_PASSWORD=$(openssl rand -hex 24)" >> .env
+          echo "APP_DB_PASSWORD=$(openssl rand -hex 24)" >> .env
+          docker compose up -d --build
+      - run: |
+          for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/health && exit 0; sleep 3; done
+          exit 1
+      - run: |
+          cd frontend
+          npm install --no-save @playwright/test
+          npx playwright install --with-deps chromium
+          npx playwright test e2e
+      - run: docker compose down -v
+        if: always()
