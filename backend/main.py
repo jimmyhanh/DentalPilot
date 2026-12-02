@@ -29,6 +29,8 @@ def digest(t): return hashlib.sha256(t.encode()).hexdigest()
 def password_hash(p, salt=None):
     salt = salt or secrets.token_hex(16)
     return salt + ":" + hashlib.scrypt(p.encode(), salt=bytes.fromhex(salt), n=32768, r=8, p=1, maxmem=64*1024*1024).hex()
+REVOKED_CREDENTIAL = "revoked"
+
 class Base(DeclarativeBase): pass
 class Clinic(Base):
     __tablename__="clinics"
@@ -83,7 +85,7 @@ def current(request:Request,s:Session=Depends(db)):
     login=s.get(Login,digest(token)) if token else None
     if not login or login.expires.replace(tzinfo=timezone.utc)<=now(): raise HTTPException(401,"Sign in required")
     u=s.get(User,login.user_id)
-    if not u: raise HTTPException(401)
+    if not u or u.password == REVOKED_CREDENTIAL: raise HTTPException(401)
     if engine.dialect.name=="postgresql":
         s.execute(text("SELECT set_config('app.tenant', :tenant, true)"),{"tenant":u.tenant_id})
     return u
@@ -139,8 +141,8 @@ def register(b:Registration,response:Response,request:Request,s:Session=Depends(
 def login(b:Credentials,response:Response,request:Request,s:Session=Depends(db)):
     throttle(("login",b.email.lower()))
     throttle(("ip",request.client.host if request.client else "unknown"))
-    u=s.scalar(select(User).where(User.email==b.email.lower()))
-    if not u or not hmac.compare_digest(u.password,password_hash(b.password,u.password.split(":")[0])): raise HTTPException(401,"Invalid credentials")
+    u=s.scalar(select(User).where(User.email==b.email.lower()).with_for_update())
+    if not u or u.password == REVOKED_CREDENTIAL or not hmac.compare_digest(u.password,password_hash(b.password,u.password.split(":")[0])): raise HTTPException(401,"Invalid credentials")
     return session(s,u,response)
 @app.post("/logout")
 def logout(request:Request,response:Response,s:Session=Depends(db)):
@@ -151,6 +153,27 @@ def logout(request:Request,response:Response,s:Session=Depends(db)):
 @app.get("/me")
 def me(u:User=Depends(current),s:Session=Depends(db)):
     return {"email":u.email,"role":u.role,"clinic":s.get(Clinic,u.tenant_id).name}
+class StaffAccount(BaseModel):
+    id: str
+    email: EmailStr
+    role: str
+    revoked: bool
+
+@app.get("/staff", response_model=list[StaffAccount])
+def list_staff(u: User = Depends(owner), s: Session = Depends(db)):
+    # Existing installations recorded revocations in the audit table.
+    previously_revoked = select(Audit.id).where(
+        Audit.tenant_id == u.tenant_id,
+        Audit.action == "staff.revoke",
+        Audit.target == User.id,
+    ).exists()
+    rows = s.execute(
+        select(User.id, User.email, User.role, previously_revoked.label("revoked"))
+        .where(User.tenant_id == u.tenant_id, User.role != "owner")
+        .order_by(User.email)
+    )
+    return [StaffAccount(**row._mapping) for row in rows]
+
 @app.post("/staff",status_code=201)
 def staff(b:Staff,u:User=Depends(owner),s:Session=Depends(db)):
     if b.role not in ("dentist","assistant","receptionist"): raise HTTPException(422,"Invalid role")
